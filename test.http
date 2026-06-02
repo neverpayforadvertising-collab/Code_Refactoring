@@ -1,0 +1,10 @@
+### Create workplace
+POST http://localhost:3000/workplaces
+Content-Type: application/json
+
+{
+  "name": "Warehouse A"
+}
+
+### Get workplaces
+GET http://localhost:3000/workplaces
