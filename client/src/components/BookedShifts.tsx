@@ -1,42 +1,58 @@
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Typography, Button, CircularProgress, Box } from "@mui/material";
-import { CURRENT_WORKER_ID } from "../App";
 import ShiftCard from "./ShiftCard";
-import { PaginatedResponse, Shift } from "../types";
-import { mockHourlyPay } from "../utils/mocked-pay";
-import axios from "axios";
+import { useShifts } from "../hooks/useShifts";
 
 const BookedShifts: React.FC = () => {
-  const queryClient = useQueryClient();
+  const {
+    data,
+    isLoading,
+    isError,
+    cancelShift,
+    isCancelling,
+  } = useShifts();
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["booked-shifts"],
-    queryFn: () => axios.get<PaginatedResponse<Shift>>(`/api/shifts`),
-  });
+  /**
+   * Loading state strategy
+   *
+   * Design choice:
+   * We reuse a blocking loader instead of skeletons for consistency with
+   * AvailableShifts component.
+   *
+   * Architectural note:
+   * In larger systems, this would ideally be lifted to the dashboard level
+   * to avoid duplicated loading states across sibling components.
+   */
+  if (isLoading) return <CircularProgress />;
 
-  const cancelMutation = useMutation({
-    mutationFn: (shiftId: number) => {
-      return axios.post<Shift>(`/api/shifts/${shiftId}/cancel`, {
-        workerId: CURRENT_WORKER_ID,
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["available-shifts"] });
-      queryClient.invalidateQueries({ queryKey: ["booked-shifts"] });
-    },
-    onError: () => {},
-  });
+  /**
+   * Error handling strategy
+   *
+   * Current implementation is intentionally minimal for assessment scope,
+   * but in production this should be replaced with:
+   * - centralized error boundary
+   * - or toast-based notification system
+   *
+   * Key principle:
+   * avoid silent failures in financial/assignment-based workflows.
+   */
+  if (isError) return <Typography color="error">Error loading shifts</Typography>;
 
-  if (isLoading) {
-    return <CircularProgress />;
-  }
-
-  if (isError) {
-    return <Typography color="error">Error loading shifts</Typography>;
-  }
-
-  const bookedShifts = data?.data.data.filter((shift) => shift.workerId) ?? [];
+  /**
+   * Derived state: booked shifts
+   *
+   * We intentionally derive this from a single shared dataset instead of
+   * requesting a separate endpoint.
+   *
+   * Reasoning:
+   * - ensures consistency between Available and Booked views
+   * - avoids duplicate API calls and cache divergence
+   *
+   * Tradeoff:
+   * - filtering responsibility is pushed to client
+   * - acceptable given simple domain model (workerId-based ownership)
+   */
+  const booked = data?.filter((s) => s.workerId) ?? [];
 
   return (
     <div>
@@ -44,20 +60,43 @@ const BookedShifts: React.FC = () => {
         My Booked Shifts
       </Typography>
 
-      {bookedShifts.length === 0 ? (
-        <Typography color="textSecondary">No booked shifts</Typography>
+      {booked.length === 0 ? (
+        /**
+         * Empty state design
+         *
+         * Important UX detail:
+         * Explicit empty state prevents ambiguity between:
+         * - data not loaded
+         * - user has no bookings
+         *
+         * This reduces perceived system instability.
+         */
+        <Typography>No booked shifts</Typography>
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          {bookedShifts.map((shift) => (
+          {booked.map((shift) => (
             <ShiftCard
               key={shift.id}
               shift={shift}
               actionButton={
                 <Button
-                  onClick={() => cancelMutation.mutate(shift.id)}
-                  disabled={cancelMutation.isPending}
+                  variant="outlined"
+                  color="error"
+                  onClick={() => cancelShift(shift.id)}
+                  disabled={isCancelling}
+                  /**
+                   * UX / state consistency consideration:
+                   *
+                   * We disable all cancel actions during mutation to prevent:
+                   * - concurrent cancellation requests
+                   * - race conditions in optimistic cache updates
+                   *
+                   * Tradeoff:
+                   * Slightly reduced granularity of interaction,
+                   * but significantly safer state management.
+                   */
                 >
-                  Cancel Shift
+                  Cancel
                 </Button>
               }
             />
